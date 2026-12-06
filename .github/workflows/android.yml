@@ -1,0 +1,62 @@
+name: Android ARM64
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: android-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: umbriel-remote-android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$KEYSTORE_BASE64"
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/umbriel-signing.jks"
+      - name: Build signed APK
+        env:
+          UMBRIEL_KEYSTORE: ${{ runner.temp }}/umbriel-signing.jks
+          UMBRIEL_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          UMBRIEL_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          UMBRIEL_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          UMBRIEL_VERSION_CODE: ${{ github.run_number }}
+        run: ./gradlew assembleNonRootRelease --build-cache --no-daemon
+      - name: Verify APK
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/nonRoot/release/app-nonRoot-release.apk
+          test -s "$apk"
+          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$build_tools/apksigner" verify --verbose "$apk"
+          "$build_tools/aapt" dump badging "$apk" | grep "native-code: 'arm64-v8a'$"
+          cp "$apk" "$RUNNER_TEMP/Umbriel-Remote.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Umbriel-Remote-arm64
+          path: ${{ runner.temp }}/Umbriel-Remote.apk
+          if-no-files-found: error
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: gh release create "build-${RUN_NUMBER}-${RUN_ATTEMPT}" "$RUNNER_TEMP/Umbriel-Remote.apk" --target "$COMMIT_SHA" --title "Build ${RUN_NUMBER}" --notes "Automated ARM64 build for commit ${COMMIT_SHA}."

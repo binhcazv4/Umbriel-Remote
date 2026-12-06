@@ -1,0 +1,3 @@
+# Merge these two entries into the existing [keybinds] table; do not duplicate the table.
+"Super+Shift+F7" = { action = "workspace-previous", repeat = false }
+"Super+Shift+F8" = { action = "workspace-next", repeat = false }
